@@ -36,6 +36,18 @@ entity StockReservation {
     releaseReason StockReleaseReason
 }
 
+rules (StockReservation) {
+    @invariant oneReservationPerLine "One StockReservation per order line: (orderId, sku) is unique"
+    @invariant positiveQuantity "quantity is at least 1"
+    @invariant reservationWindow "expiresAt is reservedAt + 10 minutes"
+    @invariant releasedIsFinal "RELEASED is terminal: a released line never goes back to RESERVED or CONFIRMED"
+    @invariant confirmationData "confirmedAt is set exactly when the line reaches CONFIRMED"
+    @invariant releaseData "releasedAt and releaseReason are set if and only if the line is RELEASED"
+    expiryReleasesOnlyReserved "The reservation timer releases only RESERVED lines, with reason RESERVATION_EXPIRED; it never touches a CONFIRMED line"
+    expiryOnlyWithoutPayment "The timer releases nothing once a payment exists for the order: payment owns the end"
+    releaseReasonFromEventType "releaseReason comes from the type of the triggering event, never from its free-text reason"
+}
+
 enum ReservationStatus {
     RESERVED(1)
     RELEASED(2)
@@ -163,6 +175,15 @@ service InventoryService for (StockReservation) {
     confirmStockReservation(ConfirmStockReservationInput) ConfirmStockReservationResult withEvents StockReservationConfirmed
 }
 
+rules {
+    @invariant noOversell "A line is reserved only if InventoryPosition.availableQuantity of its sku covers its quantity: stock is never oversold"
+    allOrNothingReservation "reserveStock reserves every line of the order or none: if one sku is short, nothing is reserved and the answer is StockUnavailableResult"
+    allOrNothingConfirmation "confirmStockReservation confirms every line of the order or none: NOT_HELD when any line is not RESERVED"
+    @invariant reservedMatchesPosition "InventoryPosition.reservedQuantity of a sku is the sum of quantity over its RESERVED lines"
+    @invariant soldMatchesPosition "InventoryPosition.soldQuantity of a sku includes the quantity of its CONFIRMED lines"
+    reservationMovesStock "Reserving moves quantity from available to reserved; confirming moves it from reserved to sold; releasing returns it to available"
+}
+
 // @asyncapi({ channel: "stock-released-event-v1", topic: "catalog-inventory.stock-released.event.avro.v1" })
 event StockReleased {
     orderId String
@@ -195,6 +216,14 @@ entity InventoryPosition {
     availableQuantity Integer required
     reservedQuantity Integer required
     soldQuantity Integer required
+}
+
+rules (InventoryPosition) {
+    @invariant oneSkuOnePosition "One InventoryPosition per sku"
+    @invariant nonNegativeQuantities "availableQuantity, reservedQuantity and soldQuantity are never negative"
+    adjustmentKeepsNonNegative "adjustStock is refused when it would make availableQuantity negative"
+    positiveIntake "receiveStock adds a positive quantity to availableQuantity"
+    adjustmentHasReason "Every adjustment carries a StockAdjustmentReason and is published as StockAdjusted"
 }
 
 
@@ -236,6 +265,11 @@ service InventoryBackofficeService for (InventoryPosition) {
 
     @post("/{sku}/adjustments")
     adjustStock(AdjustStockInput) InventoryPosition withEvents StockAdjusted
+}
+
+rules {
+    @invariant limitedEdition "availableQuantity + reservedQuantity + soldQuantity of a sku never exceeds the editionSize of its Product"
+    intakeOnlyThroughBackoffice "Stock enters or leaves the pool outside an order only through receiveStock and adjustStock"
 }
 
 // @asyncapi({ channel: "stock-received-event-v1", topic: "catalog-inventory.stock-received.event.avro.v1" })

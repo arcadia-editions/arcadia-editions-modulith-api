@@ -43,6 +43,22 @@ entity Payment {
     failureReason String
 }
 
+rules (Payment) {
+    @invariant onePaymentPerOrder "At most one Payment per order: authorizePayment never creates a second one, whatever the state of the first"
+    @invariant amountFixed "amount, currency, paymentMethodId and orderId never change after creation"
+    @invariant attemptBounds "attemptCount is between 1 and 3"
+    @invariant attemptsOnlyGrow "attemptCount only grows, by one, and only on reauthorizePayment"
+    @invariant terminalStates "DECLINED, RETRY_EXHAUSTED, CAPTURED, VOIDED and VOID_FAILED are terminal"
+    @invariant capturedNeverVoided "A CAPTURED Payment is never voided: a void applies only to AUTHORIZED or CAPTURE_FAILED"
+    @invariant captureOnlyAuthorized "Only an AUTHORIZED Payment is captured, for its whole amount"
+    @invariant stateTimestamps "Each of authorizedAt, declinedAt, failedAt, capturedAt, voidedAt and voidFailedAt is set when the Payment enters that state"
+    declineNotRetried "A hard decline is never retried: the customer must act"
+    retryOnlyCurrentAttempt "retryPayment and reauthorizePayment act only when the Payment is FAILED and input.attemptCount equals attemptCount; otherwise no-op, no event"
+    retryBackoff "Backoff before attempt 2 is 5 seconds, before attempt 3 is 15 seconds; the third failure is RETRY_EXHAUSTED"
+    processorTimeout "A processor call that takes more than 30 seconds is a failure (PaymentFailed)"
+    inFlightVisible "AUTHORIZATION_REQUESTED is committed before calling the processor, so an attempt in flight is visible to getPaymentStatus"
+}
+
 enum PaymentStatus {
     AUTHORIZATION_REQUESTED(1)
     AUTHORIZED(2)
@@ -165,6 +181,15 @@ service PaymentsProcessingService for (Payment) {
 
     /** Read only, for the reservation timer. STARTED for any existing Payment. */
     getPaymentStatus(GetPaymentStatusInput) GetPaymentStatusResult
+}
+
+rules {
+    authorizedAmountIsOrderTotal "The authorized amount and currency are those of OrderCreated, that is Order.totalAmount and currency"
+    authorizeBeforeCapture "Funds are held at checkout (authorization) and moved only after fulfillment is scheduled (FulfillmentScheduled)"
+    voidRatherThanRefund "When the order cannot be fulfilled after authorization, the hold is voided, never captured and refunded"
+    voidFailedToOps "A refused void (PaymentVoidFailed) is left to ops, who release the hold by hand; the order is cancelled anyway"
+    paymentByOrder "Every command resolves the Payment by orderId; no event of another context carries a paymentId"
+    paymentStartedOwnsEnd "getPaymentStatus answers STARTED for any existing Payment, whatever its state: from then on the reservation timer does nothing"
 }
 
 // @asyncapi({ channel: "payment-authorized-event-v1", topic: "payments-processing.payment-authorized.event.avro.v1" })

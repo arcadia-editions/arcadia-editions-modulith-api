@@ -53,6 +53,17 @@ entity Order(checkout_order) {
     cancellationReason String
 }
 
+rules (Order) {
+    @invariant orderTotal "totalAmount equals the sum of quantity * unitPrice over all items, in the order's currency"
+    @invariant checkoutSnapshotFixed "customerId, customerEmail, paymentMethodId, items, shippingAddress, totalAmount and currency are fixed at checkout and never change"
+    @invariant orderOnlyWithReservedStock "An Order exists only if its stock was reserved: StockUnavailable persists nothing"
+    @invariant cancelledIsFinal "CANCELLED is terminal: no command takes an Order out of it"
+    @invariant cancelledNeverConfirmed "A CANCELLED Order is never confirmed: a late authorization is answered with OrderConfirmationRejected"
+    @invariant confirmationData "confirmedAt is set exactly when the Order reaches CONFIRMED and is never cleared"
+    @invariant cancellationData "cancelledAt and cancellationReason are set if and only if the Order is CANCELLED"
+    singleCancellation "An Order is cancelled at most once: a redelivered cancellation is a no-op with no event"
+}
+
 enum OrderStatus {
     CREATED(1)
     CONFIRMED(2)
@@ -115,6 +126,15 @@ service OrdersCheckoutService for (Order) {
 
     @get("/{id}")
     getOrder(id) Order?
+}
+
+rules {
+    reserveBeforePersist "startOrderCheckout reserves stock (InventoryService.reserveStock) before persisting the Order; all lines are reserved or none"
+    confirmOnlyWithHeldStock "An Order is confirmed only if InventoryService.confirmStockReservation answers CONFIRMED: every line is still RESERVED"
+    rejectedConfirmationVoids "A confirmation refused because the Order is CANCELLED or its stock is NOT_HELD emits OrderConfirmationRejected, so payments voids the authorization"
+    cancellationOwner "OrdersCheckout is the only owner of OrderCancelled: it cancels only in reaction to StockReleased"
+    cancellationReasonFromRelease "cancellationReason is the StockReleaseReason carried by StockReleased"
+    orderCreatedCarriesAmount "OrderCreated.amount and currency are Order.totalAmount and currency: they are the amount payments authorizes"
 }
 
 // @asyncapi({ channel: "order-created-event-v1", topic: "orders-checkout.order-created.event.avro.v1" })

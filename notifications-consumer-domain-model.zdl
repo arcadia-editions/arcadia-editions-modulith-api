@@ -40,6 +40,16 @@ entity Notification {
     failureReason String
 }
 
+rules (Notification) {
+    @invariant terminalStates "SENT and FAILED are terminal: a Notification is never sent again"
+    @invariant sentData "sentAt is set if and only if the Notification is SENT"
+    @invariant failureData "failedAt and failureReason are set if and only if the Notification is FAILED"
+    @invariant contentFixed "recipient, subject and body never change after creation"
+    @invariant orderBound "ORDER_CONFIRMATION and ORDER_CANCELLED notifications always carry orderId"
+    @invariant unavailableSkus "A STOCK_UNAVAILABLE notification lists at least one sku"
+    onePerOrderAndType "At most one Notification per (orderId, type): a redelivered event does not notify twice"
+}
+
 enum NotificationType {
     ORDER_CONFIRMATION(1)
     STOCK_UNAVAILABLE(2)
@@ -96,6 +106,14 @@ service NotificationsConsumerService for (Notification) {
     @listener(zdl: OrdersCheckoutZdl, event: OrderCancelled)
     @transition(to: [SENT, FAILED])
     sendOrderCancelledNotification(SendOrderCancelledNotificationInput) Notification withEvents [OrderCancelledNotificationSent | NotificationDeliveryFailed]
+}
+
+rules {
+    confirmationOnlyAfterCapture "The order confirmation is sent only after the payment is captured (PaymentCaptured), never at authorization"
+    recipientIsCustomer "The recipient of every notification is the customerEmail given at checkout"
+    cancellationTellsWhy "An order cancelled notification says why the order was cancelled"
+    voidFailedWarnsHold "When the reason is PAYMENT_VOID_FAILED, the cancellation message says the hold may still show until it is released"
+    failureNamesOutcome "NotificationDeliveryFailed.type says which business outcome the customer was not told"
 }
 
 // @asyncapi({ channel: "order-confirmation-sent-event-v1", topic: "notifications-consumer.order-confirmation-sent.event.avro.v1" })

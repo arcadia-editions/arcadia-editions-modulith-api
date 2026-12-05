@@ -53,6 +53,17 @@ entity Fulfillment {
     cancellationReason String
 }
 
+rules (Fulfillment) {
+    @invariant oneFulfillmentPerOrder "At most one Fulfillment per order"
+    @invariant readyRequiresCapture "A Fulfillment is READY_TO_SHIP only if paymentCapturedAt is set: nothing ships before money moves"
+    @invariant terminalStates "FAILED and CANCELLED are terminal"
+    @invariant failureData "failedAt and failureReason are set if and only if the Fulfillment is FAILED"
+    @invariant cancellationData "cancelledAt and cancellationReason are set if and only if the Fulfillment is CANCELLED"
+    @invariant readyHasTracking "A READY_TO_SHIP Fulfillment has carrierCode, trackingNumber and readyAt"
+    @invariant contentsFixed "items and shippingAddress never change after scheduling"
+    paymentCapturedRecordedOnce "paymentCapturedAt is set once, only while SCHEDULED, and never cleared"
+}
+
 enum FulfillmentStatus {
     SCHEDULED(1)
     READY_TO_SHIP(2)
@@ -117,6 +128,13 @@ service FulfillmentShippingService for (Fulfillment) {
     @listener(zdl: OrdersCheckoutZdl, event: OrderCancelled)
     @transition(from: [SCHEDULED, READY_TO_SHIP], to: CANCELLED)
     cancelFulfillment(CancelFulfillmentInput) Fulfillment? withEvents FulfillmentCancelled
+}
+
+rules {
+    scheduleOnlyConfirmedOrders "A Fulfillment is scheduled only for a CONFIRMED order (OrderConfirmed)"
+    contentsFromOrder "items and shippingAddress are those of the confirmed Order"
+    cancelFollowsOrder "A cancelled order stops its Fulfillment: SCHEDULED or READY_TO_SHIP becomes CANCELLED and the warehouse is told (FulfillmentCancelled)"
+    failureVoidsPayment "A Fulfillment that cannot be scheduled (FulfillmentFailed) makes payments void the authorization"
 }
 
 // @asyncapi({ channel: "fulfillment-scheduled-event-v1", topic: "fulfillment-shipping.fulfillment-scheduled.event.avro.v1" })
